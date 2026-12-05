@@ -70,7 +70,7 @@ Want the latest code, or to contribute? Run Roam from a clone. (To just play, us
 > git clone https://github.com/Preponderous-Software/roam.git
 
 ### Install Dependencies
-3. If you don't have python installed, install it from [here](https://www.python.org/downloads/).
+3. If you don't have python installed, install it from [here](https://www.python.org/downloads/). Roam needs **Python 3.9 or newer**: graphik, which `requirements.txt` installs from source, declares `requires-python = ">=3.9"`, and on Python 3.8 pip stops while building it. CI runs every check on Python 3.12.
 4. Install the dependencies with the following command:
 > pip install -r requirements.txt
 
