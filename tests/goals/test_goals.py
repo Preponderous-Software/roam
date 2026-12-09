@@ -184,3 +184,123 @@ def test_reader_writer_roundtrip(tmp_path):
 def test_reader_returns_empty_when_missing(tmp_path):
     config = FakeConfig(str(tmp_path / "nonexistent"))
     assert GoalsJsonReaderWriter(config).load() == []
+
+
+def test_goal_getters_return_constructor_values():
+    goal = Goal("g", "desc", 3, lambda c: 0)
+    assert goal.getIdentifier() == "g"
+    assert goal.getDescription() == "desc"
+    assert goal.getTarget() == 3
+    assert goal.isCompleted() is False
+
+
+def test_goal_progress_below_target_is_returned_unchanged():
+    goal = Goal("g", "desc", 5, lambda c: c.stats.getRoomsExplored())
+    assert goal.getProgress(makeContext(rooms=2)) == 2
+
+
+def test_goal_progress_does_not_complete_the_goal():
+    goal = Goal("g", "desc", 1, lambda c: 1)
+    assert goal.getProgress(makeContext()) == 1
+    assert goal.isCompleted() is False
+
+
+def test_goal_set_completed_suppresses_fresh_completion():
+    goal = Goal("g", "desc", 1, lambda c: 1)
+    goal.setCompleted(True)
+    assert goal.evaluate(makeContext()) is False
+    assert goal.isCompleted() is True
+
+
+def test_goal_stays_completed_when_progress_drops():
+    goal = Goal("g", "desc", 25, lambda c: c.stats.getScore())
+    assert goal.evaluate(makeContext(score=25)) is True
+    assert goal.evaluate(makeContext(score=0)) is False
+    assert goal.isCompleted() is True
+
+
+def test_goal_evaluate_skips_progress_function_once_completed():
+    calls = []
+
+    def progress(context):
+        calls.append(context)
+        return 1
+
+    goal = Goal("g", "desc", 1, progress)
+    goal.evaluate(makeContext())
+    goal.evaluate(makeContext())
+    assert len(calls) == 1
+
+
+def test_goals_start_with_nothing_completed():
+    goals = makeGoals()
+    assert goals.getCompletedCount() == 0
+    assert goals.getCompletedIdentifiers() == []
+
+
+def test_goals_get_progress_reads_current_state():
+    stats = FakeStats(rooms=3)
+    goals = Goals(stats, FakeCodex(), FakeDayNightCycle(), FakeTickCounter())
+    explore = next(
+        g for g in goals.getGoals() if g.getIdentifier() == "explore_25_rooms"
+    )
+    assert goals.getProgress(explore) == 3
+    stats._rooms = 30
+    assert goals.getProgress(explore) == 25
+
+
+def test_goals_evaluate_returns_newly_completed_in_registry_order():
+    goals = makeGoals(rooms=5, food=10, score=25)
+    ids = [g.getIdentifier() for g in goals.evaluate()]
+    assert ids == ["explore_5_rooms", "eat_10_food", "reach_score_25"]
+
+
+def test_set_completed_identifiers_clears_goals_not_listed():
+    goals = makeGoals(rooms=5, food=10)
+    goals.evaluate()
+    goals.setCompletedIdentifiers(["eat_10_food"])
+    assert goals.getCompletedIdentifiers() == ["eat_10_food"]
+
+
+def test_set_completed_identifiers_ignores_unknown_identifiers():
+    goals = makeGoals()
+    goals.setCompletedIdentifiers(["retired_goal", "discover_bear"])
+    assert goals.getCompletedIdentifiers() == ["discover_bear"]
+    assert goals.getCompletedCount() == 1
+
+
+def test_set_completed_identifiers_empty_resets_everything():
+    goals = makeGoals(rooms=5)
+    goals.evaluate()
+    goals.setCompletedIdentifiers([])
+    assert goals.getCompletedCount() == 0
+
+
+def test_restored_goals_are_not_reported_again():
+    # After a reload, goals already completed in the save must not be
+    # announced a second time, even though their condition still holds.
+    goals = makeGoals(rooms=5, food=10)
+    goals.setCompletedIdentifiers(["explore_5_rooms"])
+    ids = [g.getIdentifier() for g in goals.evaluate()]
+    assert ids == ["eat_10_food"]
+
+
+def test_goals_instances_do_not_share_completion():
+    first = makeGoals(rooms=5)
+    first.evaluate()
+    second = makeGoals()
+    assert second.getCompletedCount() == 0
+
+
+def test_save_and_load_restore_completion(tmp_path):
+    config = FakeConfig(str(tmp_path / "save"))
+    goals = makeGoals(rooms=5, score=25)
+    goals.evaluate()
+    GoalsJsonReaderWriter(config).save(goals.getCompletedIdentifiers())
+
+    restored = makeGoals()
+    restored.setCompletedIdentifiers(GoalsJsonReaderWriter(config).load())
+    assert restored.getCompletedIdentifiers() == [
+        "explore_5_rooms",
+        "reach_score_25",
+    ]
