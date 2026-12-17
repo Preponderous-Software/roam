@@ -122,6 +122,7 @@ async function playAfterAFailedRestore(name, extra, setup) {
             const tx = db.transaction("files", "readwrite");
             for (const [k, v] of Object.entries(recs)) tx.objectStore("files").put(v, k);
             tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error || new Error("IndexedDB transaction aborted")); };
         };
     }), theirs);
     await loadExistingSave(page);
