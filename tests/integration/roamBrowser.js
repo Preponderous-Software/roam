@@ -10,8 +10,8 @@ const { chromium } = require("playwright");
 
 const BASE = process.env.ROAM_URL || process.argv[2] || "http://localhost:8080";
 
-// A page.evaluate has no time limit of its own, so one that never settles would
-// hold a CI runner until the job limit (6 hours). This ends the script instead,
+// page.evaluate and context.route have no time limit, so one that never settles
+// would hold a CI runner until the job limit (6 hours). This ends the script instead,
 // naming the helper it was in. The slowest script takes about 2.5 minutes.
 const WATCHDOG_MS = Number(process.env.ROAM_TEST_TIMEOUT_MS) || 10 * 60 * 1000;
 let lastHelper = "none yet";
