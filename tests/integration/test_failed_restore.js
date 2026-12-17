@@ -51,8 +51,11 @@ async function notice(page) {
 
 // A context holding two stored worlds: one made by playing, and a copy of it
 // under another name. Returns the page (at the title screen) and the records.
-async function twoStoredWorlds(extra) {
+// prepare(ctx) runs before the page opens: context.route() hung when it was
+// called while the game's Worker was blocked in Atomics.wait (#667).
+async function twoStoredWorlds(extra, prepare) {
     const ctx = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+    if (prepare) await prepare(ctx);
     const page = await ctx.newPage();
     attachConsole(page, []);
     await page.goto(`${BASE}/play`, { waitUntil: "domcontentloaded" });
@@ -68,10 +71,10 @@ async function twoStoredWorlds(extra) {
     return { ctx, page, stored: await readIDB(page) };
 }
 
-async function playAfterAFailedRestore(name, extra, setup) {
+async function playAfterAFailedRestore(name, extra, prepare, beforeReload) {
     process.stderr.write(`--- ${name}\n`);
-    const { ctx, page, stored } = await twoStoredWorlds(extra);
-    if (setup) await setup(ctx);
+    const { ctx, page, stored } = await twoStoredWorlds(extra, prepare);
+    if (beforeReload) beforeReload();
     await page.reload({ waitUntil: "domcontentloaded" });
     await boot(page);
     const shown = await notice(page);
@@ -91,13 +94,15 @@ async function playAfterAFailedRestore(name, extra, setup) {
     process.stderr.write(`\n=== Roam failed-restore integration test ===\nTarget: ${BASE}\n\n`);
     browser = await launch();
 
+    let breakIndexedDB = false;   // turned on once the two worlds are stored
     await playAfterAFailedRestore("1. IndexedDB cannot be opened", null, (ctx) =>
         ctx.route("**/web/game-worker.js", async (route) => {
+            if (!breakIndexedDB) { await route.continue(); return; }
             const response = await route.fetch();
             const body = "IDBFactory.prototype.open = function () { throw new Error('simulated IndexedDB failure'); };\n" +
                          (await response.text());
             await route.fulfill({ response, body });
-        }));
+        }), () => { breakIndexedDB = true; });
 
     await playAfterAFailedRestore("2. one stored file cannot be written back", (seed) => {
         const file = Object.keys(seed).find((k) => k.startsWith("/saves/precious/") && k.endsWith(".json"));
@@ -122,6 +127,7 @@ async function playAfterAFailedRestore(name, extra, setup) {
             const tx = db.transaction("files", "readwrite");
             for (const [k, v] of Object.entries(recs)) tx.objectStore("files").put(v, k);
             tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error || new Error("IndexedDB transaction aborted")); };
         };
     }), theirs);
     await loadExistingSave(page);

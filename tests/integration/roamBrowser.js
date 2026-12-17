@@ -10,7 +10,31 @@ const { chromium } = require("playwright");
 
 const BASE = process.env.ROAM_URL || process.argv[2] || "http://localhost:8080";
 
+// page.evaluate and context.route have no time limit, so one that never settles
+// would hold a CI runner until the job limit (6 hours). This ends the script instead,
+// naming the helper it was in. The slowest script takes about 2.5 minutes.
+const WATCHDOG_MS = Number(process.env.ROAM_TEST_TIMEOUT_MS) || 10 * 60 * 1000;
+let lastHelper = "none yet";
+
+function startWatchdog() {
+    setTimeout(() => {
+        process.stderr.write(`FAIL: still running after ${WATCHDOG_MS / 1000} s; last helper: ${lastHelper}\n`);
+        process.exit(1);
+    }, WATCHDOG_MS).unref();
+}
+
+// Wraps a helper so the watchdog can say whether it was running or had returned.
+function tracked(helper) {
+    return async (...args) => {
+        lastHelper = `${helper.name} (running)`;
+        const result = await helper(...args);
+        lastHelper = `${helper.name} (finished)`;
+        return result;
+    };
+}
+
 async function launch() {
+    startWatchdog();
     // ROAM_CHROMIUM lets a local run point at a specific Chromium binary; CI
     // uses the Playwright-managed one.
     return chromium.launch({
@@ -221,6 +245,7 @@ async function seedIDB(page, records) {
             for (const [k, v] of Object.entries(decoded)) store.put(v, k);
             tx.oncomplete = () => { db.close(); resolve(); };
             tx.onerror = () => { db.close(); reject(tx.error); };
+            tx.onabort = () => { db.close(); reject(tx.error || new Error("IndexedDB transaction aborted")); };
         };
     }), records);
 }
@@ -256,7 +281,14 @@ function attachConsole(page, sink) {
 }
 
 module.exports = {
-    BASE, launch, installSaveMessageRecorder, readIDB, seedIDB, toSeedRecords, makePng, saveMessages,
-    waitForStatus, pressKey, newGameThenQuit, saveAndQuit, loadExistingSave, waitFor,
-    isCompletePng, attachConsole,
+    BASE, launch, installSaveMessageRecorder, toSeedRecords, makePng, isCompletePng, attachConsole,
+    readIDB: tracked(readIDB),
+    seedIDB: tracked(seedIDB),
+    saveMessages: tracked(saveMessages),
+    waitForStatus: tracked(waitForStatus),
+    pressKey: tracked(pressKey),
+    newGameThenQuit: tracked(newGameThenQuit),
+    saveAndQuit: tracked(saveAndQuit),
+    loadExistingSave: tracked(loadExistingSave),
+    waitFor: tracked(waitFor),
 };
