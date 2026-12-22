@@ -98,7 +98,10 @@ def test_page_loads_the_panel_and_wires_both_buttons():
         '"use strict";'
     )
     assert 'id="whats-new-touch"' in page and 'id="whats-new-desktop"' in page
-    assert "window.RoamWhatsNew.attach({ button: whatsNewButton })" in page
+    assert (
+        "window.RoamWhatsNew.attach({ button: whatsNewButton, note: bestSummary })"
+        in page
+    )
     # The touch button sits in the d-pad's top-right corner, right after the up arrow.
     assert re.search(
         r'data-key="up">▲</button>\s*<button[^>]*id="whats-new-touch"', page

@@ -35,6 +35,8 @@ window.RoamWhatsNew = (function () {
 .roam-whats-new-dialog time { display: block; color: #888; font-size: .8rem; }
 .roam-whats-new-dialog b { color: #e8c35a; font-weight: 600; }
 .roam-whats-new-dialog p { margin: .15rem 0 0; color: #bbb; font-size: .95rem; }
+.roam-whats-new-dialog .roam-whats-new-note { margin: -.4rem 0 .75rem; color: #ddd; }
+.roam-whats-new-dialog .roam-whats-new-note:empty { display: none; }
 .roam-whats-new-dialog .roam-whats-new-actions {
   display: flex; justify-content: flex-end; margin: .5rem -1.1rem -1rem; padding: .6rem 1.1rem .9rem;
   position: sticky; bottom: -1rem; background: #111; border-top: 1px solid #262626;
@@ -124,6 +126,8 @@ window.RoamWhatsNew = (function () {
   }
 
   // options: { button: element,     - the page's "What's new" button
+  //            note: function,      - optional: gives a line for the top of the
+  //                                   panel (the player's bests), at each opening
   //            fetchImpl: function } - optional, for tests
   // Resolves to the number of entries shown (0: the button was hidden).
   async function attach(options) {
@@ -149,6 +153,8 @@ window.RoamWhatsNew = (function () {
     const dialog = element("dialog", "roam-whats-new-dialog");
     dialog.setAttribute("aria-labelledby", "roam-whats-new-title");
     render(dialog, entries);
+    const note = element("p", "roam-whats-new-note");
+    dialog.insertBefore(note, dialog.children[1]);
     document.body.appendChild(dialog);
 
     // The game's keyboard listener is on the document; while the panel is
@@ -170,6 +176,7 @@ window.RoamWhatsNew = (function () {
       writeSeen(newest);
       open.classList.remove("roam-whats-new-unseen");
       if (dialog.open) return;
+      note.textContent = (options.note && options.note()) || "";
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
       // Focus the heading, not Close: on a phone, focusing Close would
