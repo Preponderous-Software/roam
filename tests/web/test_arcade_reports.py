@@ -15,7 +15,7 @@ WEB = os.path.join(os.path.dirname(__file__), "..", "..", "web")
 # arcade-social clients/js/arcade-scores.js at a8ff7e6 (0.1.0), vendored as is.
 # Refresh it by copying the file again and updating this hash.
 ARCADE_SCORES_SHA256 = (
-    "4652a5c964ccc3e945fc596c8a901143351f3fae6696bd24641b68c33f765b55"
+    "7662c71f26a41bbc0122717ca5730a734c59735bce262fbe192ed96e5053414f"
 )
 
 
@@ -64,10 +64,14 @@ const toast = { textContent: "", classes: new Set(), parts: [],
   classList: { add(c) { toast.classes.add(c); }, remove(c) { toast.classes.delete(c); } },
   append(...xs) { toast.parts.push(...xs.map(x => typeof x === "string" ? x : x.textContent)); } };
 const scenario = process.argv[2];
+const bests = scenario === "best" ? { "most-days": 2 } : {};
 const client = {
   unlock(id) { calls.push(["unlock", id]);
     if (scenario === "throws") throw new Error("boom");
     return Promise.resolve(scenario === "repeat" ? { newlyUnlocked: false } : { newlyUnlocked: true }); },
+  personalBest(board) { return board in bests ? bests[board] : null; },
+  keepBest(board, value) { const improved = !(bests[board] >= value); if (improved) bests[board] = value;
+    return { best: bests[board], improved }; },
   submitScore(board, value) { calls.push(["score", board, value]); return Promise.resolve(null); },
 };
 const sandbox = {
@@ -81,13 +85,15 @@ vm.runInContext(process.argv[1] + `
 reportToArcade({ type: "arcade", kind: "unlock", achievement: "hearth", title: "Hearth" });
 reportToArcade({ type: "arcade", kind: "score", board: "most-days", value: 3 });
 reportToArcade({ type: "arcade", kind: "nonsense" });
-` + (scenario === "two" ? `reportToArcade({ type: "arcade", kind: "unlock", achievement: "wanderer", title: "Wanderer" });` : ""), sandbox);
+` + (scenario === "two" ? `reportToArcade({ type: "arcade", kind: "unlock", achievement: "wanderer", title: "Wanderer" });` : "")
+  + (scenario === "best" || scenario === "first" ? `reportToArcade({ type: "arcade", kind: "score", board: "most-days", value: 4 });` : ""), sandbox);
+const summary = vm.runInContext("bestSummary()", sandbox);
 setTimeout(() => {}, 0);
 Promise.resolve().then(() => Promise.resolve()).then(() => {
   const shownFirst = toast.parts.join("");
-  if (scenario === "two") { for (let i = 0; i < timers.length && i < 20; i++) timers[i](); }
+  if (scenario !== "ok" && scenario !== "repeat" && scenario !== "throws") { for (let i = 0; i < timers.length && i < 20; i++) timers[i](); }
   console.log(JSON.stringify({ calls, toast: shownFirst, all: toast.parts.join("|"),
-    shown: scenario === "two" ? null : toast.classes.has("shown") }));
+    bests, summary, shown: scenario === "two" ? null : toast.classes.has("shown") }));
 });
 """
 
@@ -117,8 +123,27 @@ def test_unlocks_that_arrive_together_are_shown_in_turn():
     result = _run("two")
     assert result["toast"] == "Achievement unlocked: Hearth"
     assert result["all"] == (
-        "Achievement unlocked: |Hearth|Achievement unlocked: |Wanderer"
+        "Achievement unlocked: |Hearth||Achievement unlocked: |Wanderer|"
     )
+
+
+def test_a_new_best_is_kept_and_announced_once_a_visit():
+    result = _run("best")
+    assert result["bests"] == {"most-days": 4}
+    # 3 beat the old best of 2 and was announced; 4 only moved the best on.
+    assert result["all"].count("New personal best: ") == 1
+    assert "New personal best: |3 days| in one world" in result["all"]
+    assert result["summary"] == "Your best in this browser: 4 days in one world."
+
+
+def test_a_first_visit_keeps_its_bests_quietly():
+    result = _run("first")
+    assert result["bests"] == {"most-days": 4}
+    assert "personal best" not in result["all"]
+
+
+def test_no_client_means_no_best_line():
+    assert _run("absent")["summary"] == ""
 
 
 def test_an_unlock_the_player_already_had_shows_nothing():
