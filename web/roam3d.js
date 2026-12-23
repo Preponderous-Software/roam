@@ -26,6 +26,7 @@
     BearMeat: .5, ChickenMeat: .5, Wheat: .7, WheatSeed: .5 };
   const BIOME_ELEV = { grassland: 0, forest: 0.5, jungle: 0.5, mountain: 3.5, empty: 0, cave: 0 };
   const TRUNK_H = 2.4, CANOPY_LO = 1.4, CANOPY_HI = 2.4, CAVE_WALL = 2.5;
+  const CANOPY_FADE_TILES = 3;
   const SHADOW_LIGHTS = 4, PLAIN_LIGHTS = 12;
   const isTerrain = n => GROUND.has(n) || BLOCK.has(n) || TRUNK.has(n) || FRUIT.has(n) || FLAT.has(n) || n === CANOPY;
 
@@ -42,6 +43,31 @@
   const WHITE = [1, 1, 1];
   const srgb = c => [Math.pow(c[0] / 255, 2.2), Math.pow(c[1] / 255, 2.2), Math.pow(c[2] / 255, 2.2)];
   const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+
+  // Splits a room's canopy into the quads drawn solid and the quads drawn
+  // faded. tiles: [{ X, Z, joined }], where joined[s] is the [X, Z] of the
+  // canopy tile touching side s at the same height, or null. Every tile owns
+  // six quads (top, bottom, then the four sides). A side between two joined
+  // tiles is inside the canopy and is left out, except on a solid tile next to
+  // a faded one, where the fade would otherwise show the solid tile as hollow.
+  function splitCanopy(tiles, isNear) {
+    const solid = [], faded = [];
+    tiles.forEach((t, n) => {
+      const near = isNear(t.X, t.Z), out = near ? faded : solid;
+      for (let q = 0; q < 6; q++) {
+        const nb = q < 2 ? null : t.joined[q - 2];
+        if (nb && (near || !isNear(nb[0], nb[1]))) continue;
+        out.push(n * 6 + q);
+      }
+    });
+    return { solid, faded };
+  }
+  // Whether a world view message names a class it does not list: the page and
+  // the game disagree about the world, so the page must resync (RFC 0021).
+  function hasUnknownClass(message) {
+    const known = message.classes.length;
+    return message.rooms.some(r => r.tiles.some(stack => stack.some(i => !(Number.isInteger(i) && i >= 0 && i < known))));
+  }
 
   function create(opts) {
     const canvas = opts.canvas;
@@ -128,6 +154,15 @@
       if (!matCache.has(key)) matCache.set(key, new THREE.MeshStandardMaterial({ map: tex(key), vertexColors: true, roughness: 0.95, metalness: 0 }));
       return matCache.get(key);
     }
+    function fadedCanopyMat(key) {
+      const id = key + "|faded";
+      if (!matCache.has(id)) {
+        const m = terrainMat(key).clone();
+        m.transparent = true; m.opacity = 0.35; m.depthWrite = false;
+        matCache.set(id, m);
+      }
+      return matCache.get(id);
+    }
     class Batch {
       constructor() { this.parts = new Map(); }
       part(key) {
@@ -174,6 +209,34 @@
       }
     }
 
+    // A room's canopy is one mesh with two materials, solid and faded. Moving
+    // the fade only rewrites its index buffer; no terrain is rebuilt.
+    function buildCanopy(batch, tiles) {
+      const mesh = batch.build().children[0], key = imageOf(CANOPY);
+      mesh.material = [terrainMat(key), fadedCanopyMat(key)];
+      mesh.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(tiles.length * 36), 1));
+      const canopy = { mesh, tiles, nearKey: null, solid: [], faded: [] };
+      fadeCanopy(canopy, () => false);
+      return canopy;
+    }
+    function fadeCanopy(canopy, isNear) {
+      const nearKey = canopy.tiles.filter(t => isNear(t.X, t.Z)).map(t => t.X + ":" + t.Z).join(";");
+      if (nearKey === canopy.nearKey) return;
+      canopy.nearKey = nearKey;
+      const { solid, faded } = splitCanopy(canopy.tiles, isNear);
+      canopy.solid = solid; canopy.faded = faded;
+      const g = canopy.mesh.geometry, index = g.index;
+      let at = 0;
+      for (const q of solid.concat(faded)) {
+        const b = q * 4;
+        for (const v of [b, b + 1, b + 2, b, b + 2, b + 3]) index.array[at++] = v;
+      }
+      index.needsUpdate = true;
+      g.clearGroups();
+      if (solid.length) g.addGroup(0, solid.length * 6, 0);
+      if (faded.length) g.addGroup(solid.length * 6, faded.length * 6, 1);
+    }
+
     const cardGeo = new THREE.PlaneGeometry(1, 1); cardGeo.translate(0, 0.5, 0);
     const fruitGeo = new THREE.BoxGeometry(1, 1, 1);
     const cardMats = new Map();
@@ -202,7 +265,7 @@
       const idx = (X, Z) => (Z - Z0) * G + (X - X0);
       const solidAt = (X, Z) => inRoom(X, Z) ? solid[idx(X, Z)] : -3;
       const groundAt = (X, Z) => inRoom(X, Z) ? heights[idx(X, Z)] : (cave ? -3 : surfaceHeight(X, Z));
-      const batch = new Batch();
+      const batch = new Batch(), canopyBatch = new Batch(), canopyTiles = [];
       const bg = srgb(room.backgroundColor).map(v => Math.min(1, v * 1.25));
       const sideIsRock = cave || room.biome === "mountain";
       const sideKey = sideIsRock ? "cliff" : "ground";
@@ -226,8 +289,11 @@
         if (canopy[i]) {
           const liftAt = (x, z) => room.biome === "jungle" ? Math.round(vnoise(x * .35, z * .35) * 3) * .4 : 0;
           const lift = liftAt(X, Z);
-          column(batch, X, Z, h + CANOPY_LO + lift, h + CANOPY_HI + lift, imageOf(CANOPY), imageOf(CANOPY), WHITE, WHITE,
-            (nx, nz) => inRoom(nx, nz) && canopy[idx(nx, nz)] && heights[idx(nx, nz)] === h && liftAt(nx, nz) === lift ? h + CANOPY_HI + lift : -99, true);
+          const joins = (nx, nz) => inRoom(nx, nz) && canopy[idx(nx, nz)] && heights[idx(nx, nz)] === h && liftAt(nx, nz) === lift;
+          // Always all six quads; splitCanopy picks which are drawn. joined
+          // follows column's side order: +X, -X, +Z, -Z.
+          column(canopyBatch, X, Z, h + CANOPY_LO + lift, h + CANOPY_HI + lift, imageOf(CANOPY), imageOf(CANOPY), WHITE, WHITE, () => -99, true);
+          canopyTiles.push({ X, Z, joined: [[X + 1, Z], [X - 1, Z], [X, Z + 1], [X, Z - 1]].map(([nx, nz]) => joins(nx, nz) ? [nx, nz] : null) });
         }
         for (const e of ents) {
           if (FLAT.has(e)) column(batch, X, Z, h, h + .25, imageOf(e), imageOf("WoodFloor"), WHITE, shade(WHITE, .8), solidAt, false);
@@ -240,8 +306,10 @@
         m.position.set(x, y, z); m.scale.setScalar(.35); m.castShadow = true; m.receiveShadow = true;
         group.add(m);
       }
+      const built = canopyTiles.length ? buildCanopy(canopyBatch, canopyTiles) : null;
+      if (built) group.add(built.mesh);
       hooks.chunkBuilds++;
-      return { group, heights };
+      return { group, heights, canopy: built };
     }
     // A room's terrain signature: its terrain classes, colour and biome, plus
     // the neighbour biomes that shape its edge heights. Creatures and the
@@ -485,26 +553,13 @@
       camera.lookAt(target);
     }
 
-    // Canopy near the player fades so trees never hide them.
-    let canopyFaded = false;
+    // Canopy within CANOPY_FADE_TILES of the player (across room edges too)
+    // fades so trees never hide them; the rest of the wood stays solid.
     function updateCanopyFade() {
       if (controls || !snap) return;
-      const P = snap.player, ch = chunks.get(roomKey(...P.room));
-      let near = false;
-      if (ch && P.room[2] === 0) {
-        const room = ch.room;
-        for (let dy = -3; dy <= 3 && !near; dy++) for (let dx = -3; dx <= 3 && !near; dx++) {
-          const x = P.x + dx, y = P.y + dy;
-          if (x < 0 || y < 0 || x >= G || y >= G) continue;
-          if (names(room.tiles[y * G + x]).includes(CANOPY)) near = true;
-        }
-      }
-      if (near === canopyFaded) return;
-      canopyFaded = near;
-      const key = imageOf(CANOPY);
-      if (!matCache.has(key)) return;
-      const m = matCache.get(key);
-      m.transparent = near; m.opacity = near ? 0.35 : 1; m.depthWrite = !near; m.needsUpdate = true;
+      const P = snap.player, pX = P.room[0] * G + P.x, pZ = P.room[1] * G + P.y;
+      const isNear = (X, Z) => P.room[2] === 0 && Math.max(Math.abs(X - pX), Math.abs(Z - pZ)) <= CANOPY_FADE_TILES;
+      for (const ch of chunks.values()) if (ch.canopy && ch.room.z === 0) fadeCanopy(ch.canopy, isNear);
     }
 
     function resize() {
@@ -566,6 +621,17 @@
       rotate, setYaw, snapYaw, zoom,
       getCamera() { return { quadrant: rig.quadrant, dist: rig.distTarget, yaw: rig.yawTarget }; },
       getPlayerTile() { return snap ? { room: snap.player.room.slice(), x: snap.player.x, y: snap.player.y } : null; },
+      // World tiles whose canopy is drawn solid and faded, read from the
+      // quads in use. Used by tests.
+      getCanopy() {
+        const out = { solid: [], faded: [] };
+        for (const ch of chunks.values()) if (ch.canopy) for (const kind of ["solid", "faded"]) {
+          for (const n of new Set(ch.canopy[kind].map(q => Math.floor(q / 6)))) {
+            out[kind].push([ch.canopy.tiles[n].X, ch.canopy.tiles[n].Z]);
+          }
+        }
+        return out;
+      },
       setFollow(on) { follow = !!on; },
       // Stops drawing (the camera, picking and messages keep working). Used
       // by the input tests, where a software renderer would otherwise starve
@@ -583,5 +649,5 @@
     };
   }
 
-  window.Roam3DScene = { create };
+  window.Roam3DScene = { create, splitCanopy, hasUnknownClass };
 })();

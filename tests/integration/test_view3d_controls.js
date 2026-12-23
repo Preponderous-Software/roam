@@ -158,6 +158,80 @@ const FACING_AFTER_W = ["up", "left", "down", "right"];
     const back = await page.evaluate(() => window.__roam3dScene.getCamera().quadrant);
     if (back !== 0) await fail(`four E presses should return to quadrant 0, got ${back}`);
 
+    // --- canopy fade (#652) ---------------------------------------------------
+    // Only canopy within 3 tiles of the player is faded. The scene's lists come
+    // from the quads it draws; the expected ones from the snapshot. The starting
+    // terrain is unseeded and often has no leaves near the player, so the
+    // snapshot is applied with the player moved under the nearest canopy. The
+    // game's own messages are not applied meanwhile, so the frames drawn next
+    // show the fade.
+    step("canopy fade");
+    const canopy = await page.evaluate(() => {
+        const scene = window.__roam3dScene, s = window.__roam3dView.snapshot, G = s.gridSize, P = s.player;
+        const at = p => [p.room[0] * G + p.x, p.room[1] * G + p.y];
+        const far = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+        const leaves = [];
+        for (const r of s.rooms) if (r.z === 0) r.tiles.forEach((stack, i) => {
+            const names = stack.map(k => s.classes[k]);
+            if (!names.includes("Leaves") || names.includes("OakWood") || names.includes("JungleWood")) return;
+            const x = i % G, y = Math.floor(i / G);
+            leaves.push({ room: [r.x, r.y, r.z], x, y });
+        });
+        if (!leaves.length) return null;
+        leaves.sort((p, q) => far(at(p), at(P)) - far(at(q), at(P)));
+        const player = Object.assign({}, P, leaves[0]);
+        window.__apply = scene.apply;
+        scene.apply = () => {};
+        window.__apply(Object.assign({}, s, { player }));
+        const want = { solid: [], faded: [] };
+        for (const p of leaves) want[far(at(p), at(player)) <= 3 ? "faded" : "solid"].push(at(p));
+        const got = scene.getCanopy();
+        const key = o => ["solid", "faded"].map(k => o[k].map(t => t.join(":")).sort().join(" ")).join("|");
+        scene.setRenderingPaused(false);
+        return { same: key(got) === key(want), wantSolid: want.solid.length, wantFaded: want.faded.length,
+                 gotSolid: got.solid.length, gotFaded: got.faded.length, frames: window.__roam3dView.frames };
+    });
+    console.log(`canopy: ${canopy ? JSON.stringify(canopy) : "no leaves in the rooms in view; not checked"}`);
+    if (canopy) {
+        if (!canopy.same || !canopy.gotFaded) await fail(`the faded canopy is not the canopy within 3 tiles: ${JSON.stringify(canopy)}`);
+        const drawn = await waitFor(page, () => page.evaluate(n => window.__roam3dView.frames > n, canopy.frames), 60000, 250);
+        if (!drawn) await fail("no frame was drawn with part of the canopy faded");
+        await shot(page, "view3d-canopy-fade.png");
+        const glError = await page.evaluate(() => {
+            const c = document.getElementById("world3d"), gl = c.getContext("webgl2") || c.getContext("webgl");
+            window.__roam3dScene.setRenderingPaused(true);
+            window.__roam3dScene.apply = window.__apply;
+            window.__roam3dScene.apply(window.__roam3dView.snapshot);
+            return gl.getError();
+        });
+        if (glError) await fail(`WebGL error ${glError} after drawing the faded canopy`);
+        console.log("canopy: drawn part solid, part faded, without WebGL errors");
+    }
+
+    // --- resync on an unknown class (#652) ------------------------------------
+    // Such a delta must not be drawn and must make the page ask once for
+    // everything; the game's full answer then restores the view. Messages to
+    // the game are read back from the input ring buffer.
+    step("resync on an unknown class");
+    const resync = await page.evaluate(() => {
+        const s = window.__roam3dView.snapshot;
+        const room = Object.assign({}, s.rooms[0], { x: 999, tiles: [[9999]] });
+        const bad = Object.assign({}, s, { full: false, rooms: [room], dropped: [] });
+        const from = Atomics.load(sabMeta, 0);
+        onWorldView(bad);
+        onWorldView(bad);
+        const bytes = [];
+        for (let i = from; i < Atomics.load(sabMeta, 0); i++) bytes.push(sabData[i % SAB_RING_SIZE]);
+        const sent = new TextDecoder().decode(new Uint8Array(bytes));
+        return { asked: sent.split("worldview_resync").length - 1, stored: [..._view3d.rooms.values()].some(r => r.x === 999) };
+    });
+    if (resync.asked !== 1 || resync.stored) await fail(`a delta with an unknown class: ${JSON.stringify(resync)}`);
+    if (!await waitFor(page, () => page.evaluate(() => !_view3d.resyncAsked && _view3d.rooms.size > 0 &&
+        window.__roam3dView.snapshot.rooms.length === _view3d.rooms.size), 45000, 500)) {
+        await fail("the game did not answer the resync with a full view");
+    }
+    console.log("resync: asked once, bad room not stored, full view restored");
+
     // --- picking -------------------------------------------------------------
     // For every tile around the player, pick at its projected centre. A tile
     // whose top is visible must pick back to itself; one hidden behind a wall,
