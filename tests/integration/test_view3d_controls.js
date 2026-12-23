@@ -158,6 +158,57 @@ const FACING_AFTER_W = ["up", "left", "down", "right"];
     const back = await page.evaluate(() => window.__roam3dScene.getCamera().quadrant);
     if (back !== 0) await fail(`four E presses should return to quadrant 0, got ${back}`);
 
+    // --- canopy fade (#652) ---------------------------------------------------
+    // Only canopy within 3 tiles of the player is faded. The scene's lists come
+    // from the quads it draws; the expected ones from the snapshot. The starting
+    // terrain is unseeded, so either list may be empty; the split itself is
+    // covered by tests/web/test_roam3d_canopy.py.
+    step("canopy fade");
+    const canopy = await page.evaluate(() => {
+        // Re-apply the snapshot, so both sides describe the same moment.
+        const s = window.__roam3dView.snapshot, G = s.gridSize, P = s.player;
+        window.__roam3dScene.apply(s);
+        const px = P.room[0] * G + P.x, py = P.room[1] * G + P.y;
+        const want = { solid: [], faded: [] };
+        for (const r of s.rooms) r.tiles.forEach((stack, i) => {
+            const names = stack.map(k => s.classes[k]);
+            if (r.z !== 0 || !names.includes("Leaves") || names.includes("OakWood") || names.includes("JungleWood")) return;
+            const x = r.x * G + (i % G), y = r.y * G + Math.floor(i / G);
+            const near = P.room[2] === 0 && Math.max(Math.abs(x - px), Math.abs(y - py)) <= 3;
+            want[near ? "faded" : "solid"].push([x, y]);
+        });
+        const got = window.__roam3dScene.getCanopy();
+        const key = o => ["solid", "faded"].map(k => o[k].map(t => t.join(":")).sort().join(" ")).join("|");
+        return { same: key(got) === key(want), wantSolid: want.solid.length, wantFaded: want.faded.length,
+                 gotSolid: got.solid.length, gotFaded: got.faded.length };
+    });
+    console.log(`canopy: ${JSON.stringify(canopy)}`);
+    if (!canopy.same) await fail(`the faded canopy is not the canopy within 3 tiles: ${JSON.stringify(canopy)}`);
+
+    // --- resync on an unknown class (#652) ------------------------------------
+    // Such a delta must not be drawn and must make the page ask once for
+    // everything; the game's full answer then restores the view. Messages to
+    // the game are read back from the input ring buffer.
+    step("resync on an unknown class");
+    const resync = await page.evaluate(() => {
+        const s = window.__roam3dView.snapshot;
+        const room = Object.assign({}, s.rooms[0], { x: 999, tiles: [[9999]] });
+        const bad = Object.assign({}, s, { full: false, rooms: [room], dropped: [] });
+        const from = Atomics.load(sabMeta, 0);
+        onWorldView(bad);
+        onWorldView(bad);
+        const bytes = [];
+        for (let i = from; i < Atomics.load(sabMeta, 0); i++) bytes.push(sabData[i % SAB_RING_SIZE]);
+        const sent = new TextDecoder().decode(new Uint8Array(bytes));
+        return { asked: sent.split("worldview_resync").length - 1, stored: [..._view3d.rooms.values()].some(r => r.x === 999) };
+    });
+    if (resync.asked !== 1 || resync.stored) await fail(`a delta with an unknown class: ${JSON.stringify(resync)}`);
+    if (!await waitFor(page, () => page.evaluate(() => !_view3d.resyncAsked && _view3d.rooms.size > 0 &&
+        window.__roam3dView.snapshot.rooms.length === _view3d.rooms.size), 45000, 500)) {
+        await fail("the game did not answer the resync with a full view");
+    }
+    console.log("resync: asked once, bad room not stored, full view restored");
+
     // --- picking -------------------------------------------------------------
     // For every tile around the player, pick at its projected centre. A tile
     // whose top is visible must pick back to itself; one hidden behind a wall,

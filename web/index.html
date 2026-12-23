@@ -1081,6 +1081,12 @@
     // A delta with nothing to apply it to (the page lost its state): ask for
     // everything again (RFC 0018).
     if (!d.full && v.rooms.size === 0 && d.rooms.length === 0 && !v.resyncAsked) { v.resyncAsked = true; requestResync3d(); }
+    // A delta naming a class it does not list cannot be drawn: skip it and ask
+    // once (RFC 0021). The full message that answers replaces every room.
+    if (!d.full && Roam3DScene.hasUnknownClass(d)) {
+      if (!v.resyncAsked) { v.resyncAsked = true; requestResync3d(); }
+      return;
+    }
     if (d.full) { v.rooms.clear(); v.resyncAsked = false; }
     if (!v.cameraSent) { v.cameraSent = true; onCameraChange3d(v.scene.getCamera()); }
     v.lastMessageAt = performance.now();
