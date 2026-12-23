@@ -1,6 +1,9 @@
+import os
+
 from preponderous.graphik import Graphik
 from world.map import Map
 from world.room import Room
+from world.roomJsonReaderWriter import RoomJsonReaderWriter
 
 
 def createMap(resolve, test_config, tmp_path):
@@ -147,3 +150,54 @@ def test_consume_is_new_room_false_for_duplicate_generate(
 
     # After consuming once, flag is gone
     assert mapInstance.consumeIsNewRoom(0, 0) is False
+
+
+def _damagedRoom(config, content='{"entities": [cut off here'):
+    path = config.getRoomFilePath(2, 3)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(content)
+    return path
+
+
+def test_unreadable_room_is_kept_when_a_fresh_one_is_saved(
+    resolve, test_config, tmp_path
+):
+    mapInstance = createMap(resolve, test_config, tmp_path)
+    path = _damagedRoom(test_config)
+
+    assert mapInstance.getRoom(2, 3) == -1
+    fresh = mapInstance.generateNewRoom(2, 3)
+    resolve(RoomJsonReaderWriter).saveRoom(fresh, path)
+
+    with open(path + ".unreadable-1") as f:
+        assert f.read() == '{"entities": [cut off here'
+    assert createMap(resolve, test_config, tmp_path).getRoom(2, 3) != -1
+
+
+def test_unreadable_room_never_replaces_an_earlier_kept_one(
+    resolve, test_config, tmp_path
+):
+    mapInstance = createMap(resolve, test_config, tmp_path)
+    path = _damagedRoom(test_config, "first")
+    mapInstance.getRoom(2, 3)
+    _damagedRoom(test_config, "second")
+    mapInstance.getRoom(2, 3)
+
+    kept = [open(path + ".unreadable-" + n).read() for n in ("1", "2")]
+    assert kept == ["first", "second"]
+
+
+def test_unreadable_room_is_copied_where_files_cannot_be_renamed(
+    resolve, test_config, tmp_path, monkeypatch
+):
+    mapInstance = createMap(resolve, test_config, tmp_path)
+    path = _damagedRoom(test_config, "damaged")
+
+    def refuse(*_):
+        raise OSError("no renaming here")
+
+    monkeypatch.setattr("world.map.os.replace", refuse)
+    assert mapInstance.getRoom(2, 3) == -1
+
+    assert open(path + ".unreadable-1").read() == "damaged"
