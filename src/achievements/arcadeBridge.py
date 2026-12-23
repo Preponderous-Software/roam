@@ -24,6 +24,7 @@ _logger = getLogger(__name__)
 _sink = None
 _reportedUnlocks = set()
 _reportedBests = {}
+_reportedMilestones = set()
 
 
 def install(sink):
@@ -43,17 +44,31 @@ def reset():
     _sink = None
     _reportedUnlocks.clear()
     _reportedBests.clear()
+    _reportedMilestones.clear()
 
 
-def unlock(achievementId, title=None):
-    """Report an achievement; repeats within the session are dropped."""
+def unlock(achievementId, title=None, earlier=False):
+    """Report an achievement; repeats within the session are dropped.
+    ``earlier`` is for one a loaded world had already earned: it is credited,
+    but arcade does not count it as reached today."""
     if _sink is None or achievementId in _reportedUnlocks:
         return
     _reportedUnlocks.add(achievementId)
     message = {"kind": "unlock", "achievement": achievementId}
     if title:
         message["title"] = title
+    if earlier:
+        message["earlier"] = True
     _send(message)
+
+
+def reached(milestoneId):
+    """Say how far a player got, for arcade to count without saying who;
+    repeats within the session are dropped."""
+    if _sink is None or milestoneId in _reportedMilestones:
+        return
+    _reportedMilestones.add(milestoneId)
+    _send({"kind": "reached", "milestone": milestoneId})
 
 
 def submitScore(board, value):

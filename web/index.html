@@ -643,7 +643,8 @@
 
   // ── arcade achievements and leaderboards ───────────────────────────────────
   // The Worker posts { type: 'arcade', kind: 'unlock', achievement, title? } or
-  // { type: 'arcade', kind: 'score', board, value } (src/achievements). The
+  // { type: 'arcade', kind: 'score', board, value } or
+  // { type: 'arcade', kind: 'reached', milestone } (src/achievements). The
   // vendored arcade-social client (web/arcade-scores.js) sends them only on
   // https://roam.play.danielstephenson.dev for a signed-in player and never
   // throws or rejects; anywhere else, or if the script did not load, this does
@@ -701,12 +702,14 @@
       const client = window.ArcadeScores;
       if (!client) return;
       if (d.kind === "unlock") {
-        client.unlock(d.achievement).then((result) => {
+        client.unlock(d.achievement, d.earlier === true).then((result) => {
           if (result && result.newlyUnlocked) showAchievementToast(d.title || d.achievement);
         }).catch(() => {});
       } else if (d.kind === "score") {
         client.submitScore(d.board, d.value);
         noteBest(client, d.board, d.value);
+      } else if (d.kind === "reached" && client.reached) {
+        client.reached(d.milestone);
       }
     } catch (e) {
       console.warn("[roam] arcade report dropped:", e);

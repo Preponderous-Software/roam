@@ -1,4 +1,4 @@
-/* arcade-scores.js 0.2.0 (arcade-social, RFC 0014); see README.md. Vendor as is. */
+/* arcade-scores.js 0.3.0 (arcade-social, RFC 0014); see README.md. Vendor as is. */
 (function (root) {
   var API = "https://api.play.danielstephenson.dev";
   function isId(s) { return typeof s == "string" && /^[a-z][a-z0-9-]{1,30}$/.test(s); }
@@ -74,6 +74,10 @@
     }
     return { best: improved ? value : was, improved: improved };
   }
+  // Tells the page (not the service) what was reached; arcade counts it without saying by whom.
+  function announce(id) {
+    try { if (isId(id)) root.dispatchEvent(new CustomEvent("arcade:reached", { detail: id })); } catch (e) { nul(); }
+  }
   function signIn() {
     var url = API + "/signin?return=" + encodeURIComponent(root.location.href);
     try { root.top.location.assign(url); } catch (e) { root.location.assign(url); }
@@ -81,7 +85,8 @@
   var api = {
     submit: submit, submitScore: submit, whoami: whoami, top: top, signIn: signIn,
     personalBest: personalBest, keepBest: keepBest,
-    unlock: function (id) { return report(isId(id), "/v1/achievements/" + id, {}); },
+    reached: announce,
+    unlock: function (id, earlier) { if (earlier !== true) announce(id); return report(isId(id), "/v1/achievements/" + id, {}); },
     _reset: function (ms) { who = null; unsaved = {}; retryMs = ms; }
   };
   if (typeof module == "object" && module.exports) module.exports = api;

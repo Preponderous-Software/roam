@@ -12,10 +12,10 @@ import pytest
 
 WEB = os.path.join(os.path.dirname(__file__), "..", "..", "web")
 
-# arcade-social clients/js/arcade-scores.js at a8ff7e6 (0.1.0), vendored as is.
+# arcade-social clients/js/arcade-scores.js (0.3.0), vendored as is.
 # Refresh it by copying the file again and updating this hash.
 ARCADE_SCORES_SHA256 = (
-    "7662c71f26a41bbc0122717ca5730a734c59735bce262fbe192ed96e5053414f"
+    "45c972c30d44d260f39dd0248b9f2759bb8287ef6954baa27b2cc8c733e76665"
 )
 
 
@@ -66,7 +66,8 @@ const toast = { textContent: "", classes: new Set(), parts: [],
 const scenario = process.argv[2];
 const bests = scenario === "best" ? { "most-days": 2 } : {};
 const client = {
-  unlock(id) { calls.push(["unlock", id]);
+  reached(id) { calls.push(["reached", id]); },
+  unlock(id, earlier) { calls.push(earlier ? ["unlock", id, "earlier"] : ["unlock", id]);
     if (scenario === "throws") throw new Error("boom");
     return Promise.resolve(scenario === "repeat" ? { newlyUnlocked: false } : { newlyUnlocked: true }); },
   personalBest(board) { return board in bests ? bests[board] : null; },
@@ -85,7 +86,7 @@ vm.runInContext(process.argv[1] + `
 reportToArcade({ type: "arcade", kind: "unlock", achievement: "hearth", title: "Hearth" });
 reportToArcade({ type: "arcade", kind: "score", board: "most-days", value: 3 });
 reportToArcade({ type: "arcade", kind: "nonsense" });
-` + (scenario === "two" ? `reportToArcade({ type: "arcade", kind: "unlock", achievement: "wanderer", title: "Wanderer" });` : "")
+` + (scenario === "earlier" ? `reportToArcade({ type: "arcade", kind: "unlock", achievement: "nightfall", earlier: true });` : "") + (scenario === "reached" ? `reportToArcade({ type: "arcade", kind: "reached", milestone: "first-pickup" });` : "") + (scenario === "two" ? `reportToArcade({ type: "arcade", kind: "unlock", achievement: "wanderer", title: "Wanderer" });` : "")
   + (scenario === "best" || scenario === "first" ? `reportToArcade({ type: "arcade", kind: "score", board: "most-days", value: 4 });` : ""), sandbox);
 const summary = vm.runInContext("bestSummary()", sandbox);
 setTimeout(() => {}, 0);
@@ -117,6 +118,12 @@ def test_reports_go_to_the_client_and_a_new_unlock_shows_a_toast():
     assert result["calls"] == [["unlock", "hearth"], ["score", "most-days", 3]]
     assert result["shown"]
     assert result["toast"] == "Achievement unlocked: Hearth"
+
+
+def test_an_unlock_a_loaded_world_already_had_is_passed_on_as_such():
+    calls = _run("earlier")["calls"]
+    assert ["unlock", "hearth"] in calls
+    assert ["unlock", "nightfall", "earlier"] in calls
 
 
 def test_unlocks_that_arrive_together_are_shown_in_turn():
@@ -154,6 +161,10 @@ def test_an_unlock_the_player_already_had_shows_nothing():
 
 def test_a_missing_client_is_a_no_op():
     assert _run("absent")["calls"] == []
+
+
+def test_a_milestone_goes_to_the_client():
+    assert ["reached", "first-pickup"] in _run("reached")["calls"]
 
 
 def test_a_throwing_client_never_escapes_the_reporter():

@@ -78,3 +78,11 @@ def test_a_failing_sink_never_raises_and_is_not_retried():
     arcadeBridge.unlock("hearth", "Hearth")
     arcadeBridge.submitScore("most-days", 2)
     assert len(calls) == 2
+
+
+def test_a_milestone_is_reported_once_per_session():
+    arcadeBridge.reached("first-pickup")
+    sent = _recordingSink()
+    arcadeBridge.reached("first-pickup")
+    arcadeBridge.reached("first-pickup")
+    assert sent == [{"kind": "reached", "milestone": "first-pickup"}]

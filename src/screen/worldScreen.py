@@ -25,6 +25,7 @@ from screen.screenType import ScreenType
 from screen.worldScreenPersistence import WorldScreenPersistence
 from stats.stats import Stats
 from ui.energyBar import EnergyBar
+from achievements import arcadeBridge
 from achievements.achievementRegistry import (
     EVENT_HARVESTED_WHEAT,
     EVENT_RECOVERED_GRAVESTONE,
@@ -245,7 +246,7 @@ class WorldScreen:
             self.save()
 
         # Credit what this world has already done (existing saves included).
-        self._updateAchievements(force=True)
+        self._updateAchievements(force=True, loaded=True)
 
         self.hudDragManager.register("hotbar", self._getHotbarDefaultRect)
         self.hudDragManager.register("status", lambda: self.status.getDefaultRect())
@@ -757,6 +758,7 @@ class WorldScreen:
         if isinstance(toRemove, LivingEntity):
             targetRoom.removeLivingEntity(toRemove)
         self.status.set("Picked up " + toRemove.getName())
+        arcadeBridge.reached("first-pickup")
         self.player.removeEnergy(self.config.playerInteractionEnergyCost)
         self.player.setTickLastGathered(self.tickCounter.getTick())
 
@@ -2832,13 +2834,16 @@ class WorldScreen:
             events=self.achievements.getEvents(),
         )
 
-    def _updateAchievements(self, force=False):
+    def _updateAchievements(self, force=False, loaded=False):
         # Arcade achievements and leaderboards: a no-op off arcade, and
         # Achievements.update never raises, so play and saves are unaffected.
         if self.achievements is None:
             return
         self.achievements.update(
-            self._buildAchievementContext, self.tickCounter.getTick(), force=force
+            self._buildAchievementContext,
+            self.tickCounter.getTick(),
+            force=force,
+            loaded=loaded,
         )
 
     def _updateGameState(self):
