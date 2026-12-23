@@ -6,6 +6,7 @@ os.environ["SDL_AUDIODRIVER"] = "dummy"
 import pytest
 from unittest.mock import MagicMock
 
+from achievements import arcadeBridge
 from config.config import Config
 from config.keyBindings import KeyBindings
 from entity.apple import Apple
@@ -57,6 +58,29 @@ def _makeWorldScreen(room=None):
     player.getTickLastPlaced.return_value = -999
     ws.player = player
     return ws
+
+
+# --- the "first-pickup" arcade milestone ---
+
+
+def test_only_a_successful_pickup_reaches_first_pickup():
+    sent = []
+    arcadeBridge.reset()
+    arcadeBridge.install(sent.append)
+    try:
+        ws = _makeWorldScreen()
+        location = ws.currentRoom.getGrid().getLocationByCoordinates(1, 1)
+        ws.getLocationInFrontOfPlayer = lambda: location
+        ws.getLocationOfPlayer = lambda: location
+
+        ws.executeGatherAtFront()
+        assert sent == []
+
+        ws.currentRoom.addEntityToLocation(Apple(), location)
+        ws.executeGatherAtFront()
+        assert sent == [{"kind": "reached", "milestone": "first-pickup"}]
+    finally:
+        arcadeBridge.reset()
 
 
 # --- executeGatherAtFront ---

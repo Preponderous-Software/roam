@@ -85,6 +85,17 @@ def test_loading_a_world_credits_what_it_already_did(sent):
     assert scores(sent) == [("most-days", 2), ("most-rooms", 30)]
 
 
+def test_what_a_loaded_world_already_did_is_marked_earlier_and_new_ones_are_not(sent):
+    tracker = Achievements()
+    tracker.update(builder(tick=DAY * 2 + 5), 0, force=True, loaded=True)
+    old = [m for m in sent if m["kind"] == "unlock"]
+    assert old and all(m["earlier"] is True for m in old)
+    del sent[:]
+    tracker.update(builder(tick=DAY * 2 + 5, roomsExplored=25), 0, force=True)
+    new = [m for m in sent if m["kind"] == "unlock"]
+    assert new and all("earlier" not in m for m in new)
+
+
 def test_titles_travel_with_unlocks_for_the_page_toast(sent):
     Achievements().update(builder(roomsExplored=25), 0, force=True)
     assert {"kind": "unlock", "achievement": "wanderer", "title": "Wanderer"} in sent

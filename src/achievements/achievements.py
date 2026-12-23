@@ -87,11 +87,12 @@ class Achievements:
     def getEvents(self):
         return set(self._events)
 
-    def update(self, buildContext, tick, force=False):
+    def update(self, buildContext, tick, force=False, loaded=False):
         """Check the conditions if one is due; ``buildContext()`` is only
         called when a check runs. ``force`` checks now (a world was loaded)
         and reports the most-rooms board regardless of its interval (a world
-        is being left)."""
+        is being left). ``loaded`` says the world was only just loaded, so
+        what it meets was earned earlier."""
         if not arcadeBridge.isActive():
             return []
         due = (
@@ -104,19 +105,21 @@ class Achievements:
             return []
         self._lastCheckTick = tick
         try:
-            return self._check(buildContext(), force)
+            return self._check(buildContext(), force, loaded)
         except Exception as e:
             if not self._failed:  # log once, not every second
                 self._failed = True
                 _logger.warning("achievement check failed", error=str(e))
             return []
 
-    def _check(self, context, force):
+    def _check(self, context, force, loaded=False):
         met = []
         for achievement in self.achievements:
             if achievement.isMet(context):
                 met.append(achievement)
-                arcadeBridge.unlock(achievement.identifier, achievement.title)
+                arcadeBridge.unlock(
+                    achievement.identifier, achievement.title, earlier=loaded
+                )
 
         if context.dayLengthTicks > 0:
             days = context.tick // context.dayLengthTicks

@@ -142,4 +142,4 @@ def test_initialize_checks_achievements_for_the_loaded_world(test_config):
 
     ws.initialize()
 
-    ws._updateAchievements.assert_called_once_with(force=True)
+    ws._updateAchievements.assert_called_once_with(force=True, loaded=True)
