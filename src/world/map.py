@@ -1,5 +1,6 @@
 import os
 import random
+import shutil
 import threading
 from config.config import Config
 from gameLogging.logger import getLogger
@@ -11,6 +12,22 @@ from world.tickCounter import TickCounter
 from world.room import Room
 
 _logger = getLogger(__name__)
+
+
+def _setAside(path):
+    """Move a file that could not be read to a free name beside it, so that
+    nothing is written over it. Returns that name, or None if it stayed."""
+    number = 1
+    while os.path.exists(path + ".unreadable-" + str(number)):
+        number += 1
+    keptPath = path + ".unreadable-" + str(number)
+    for keep in (os.replace, shutil.copyfile):  # no renaming in some browsers
+        try:
+            keep(path, keptPath)
+            return keptPath
+        except OSError:
+            continue
+    return None
 
 
 # @author Daniel McCoy Stephenson
@@ -63,12 +80,16 @@ class Map:
                 )
             room = roomJsonReaderWriter.loadRoom(nextRoomPath)
             if room is None:
+                # the fresh room is saved under the same name later: without this
+                # it would replace what the player built here
+                keptAs = _setAside(nextRoomPath)
                 _logger.error(
                     "room file unreadable; generating a fresh room instead",
                     roomX=x,
                     roomY=y,
                     roomZ=z,
                     path=nextRoomPath,
+                    keptAs=keptAs,
                 )
                 return -1
             _logger.info(
