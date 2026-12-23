@@ -161,29 +161,52 @@ const FACING_AFTER_W = ["up", "left", "down", "right"];
     // --- canopy fade (#652) ---------------------------------------------------
     // Only canopy within 3 tiles of the player is faded. The scene's lists come
     // from the quads it draws; the expected ones from the snapshot. The starting
-    // terrain is unseeded, so either list may be empty; the split itself is
-    // covered by tests/web/test_roam3d_canopy.py.
+    // terrain is unseeded and often has no leaves near the player, so the
+    // snapshot is applied with the player moved under the nearest canopy. The
+    // game's own messages are not applied meanwhile, so the frames drawn next
+    // show the fade.
     step("canopy fade");
     const canopy = await page.evaluate(() => {
-        // Re-apply the snapshot, so both sides describe the same moment.
-        const s = window.__roam3dView.snapshot, G = s.gridSize, P = s.player;
-        window.__roam3dScene.apply(s);
-        const px = P.room[0] * G + P.x, py = P.room[1] * G + P.y;
-        const want = { solid: [], faded: [] };
-        for (const r of s.rooms) r.tiles.forEach((stack, i) => {
+        const scene = window.__roam3dScene, s = window.__roam3dView.snapshot, G = s.gridSize, P = s.player;
+        const at = p => [p.room[0] * G + p.x, p.room[1] * G + p.y];
+        const far = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
+        const leaves = [];
+        for (const r of s.rooms) if (r.z === 0) r.tiles.forEach((stack, i) => {
             const names = stack.map(k => s.classes[k]);
-            if (r.z !== 0 || !names.includes("Leaves") || names.includes("OakWood") || names.includes("JungleWood")) return;
-            const x = r.x * G + (i % G), y = r.y * G + Math.floor(i / G);
-            const near = P.room[2] === 0 && Math.max(Math.abs(x - px), Math.abs(y - py)) <= 3;
-            want[near ? "faded" : "solid"].push([x, y]);
+            if (!names.includes("Leaves") || names.includes("OakWood") || names.includes("JungleWood")) return;
+            const x = i % G, y = Math.floor(i / G);
+            leaves.push({ room: [r.x, r.y, r.z], x, y });
         });
-        const got = window.__roam3dScene.getCanopy();
+        if (!leaves.length) return null;
+        leaves.sort((p, q) => far(at(p), at(P)) - far(at(q), at(P)));
+        const player = Object.assign({}, P, leaves[0]);
+        window.__apply = scene.apply;
+        scene.apply = () => {};
+        window.__apply(Object.assign({}, s, { player }));
+        const want = { solid: [], faded: [] };
+        for (const p of leaves) want[far(at(p), at(player)) <= 3 ? "faded" : "solid"].push(at(p));
+        const got = scene.getCanopy();
         const key = o => ["solid", "faded"].map(k => o[k].map(t => t.join(":")).sort().join(" ")).join("|");
+        scene.setRenderingPaused(false);
         return { same: key(got) === key(want), wantSolid: want.solid.length, wantFaded: want.faded.length,
-                 gotSolid: got.solid.length, gotFaded: got.faded.length };
+                 gotSolid: got.solid.length, gotFaded: got.faded.length, frames: window.__roam3dView.frames };
     });
-    console.log(`canopy: ${JSON.stringify(canopy)}`);
-    if (!canopy.same) await fail(`the faded canopy is not the canopy within 3 tiles: ${JSON.stringify(canopy)}`);
+    console.log(`canopy: ${canopy ? JSON.stringify(canopy) : "no leaves in the rooms in view; not checked"}`);
+    if (canopy) {
+        if (!canopy.same || !canopy.gotFaded) await fail(`the faded canopy is not the canopy within 3 tiles: ${JSON.stringify(canopy)}`);
+        const drawn = await waitFor(page, () => page.evaluate(n => window.__roam3dView.frames > n, canopy.frames), 60000, 250);
+        if (!drawn) await fail("no frame was drawn with part of the canopy faded");
+        await shot(page, "view3d-canopy-fade.png");
+        const glError = await page.evaluate(() => {
+            const c = document.getElementById("world3d"), gl = c.getContext("webgl2") || c.getContext("webgl");
+            window.__roam3dScene.setRenderingPaused(true);
+            window.__roam3dScene.apply = window.__apply;
+            window.__roam3dScene.apply(window.__roam3dView.snapshot);
+            return gl.getError();
+        });
+        if (glError) await fail(`WebGL error ${glError} after drawing the faded canopy`);
+        console.log("canopy: drawn part solid, part faded, without WebGL errors");
+    }
 
     // --- resync on an unknown class (#652) ------------------------------------
     // Such a delta must not be drawn and must make the page ask once for
