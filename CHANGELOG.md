@@ -10,6 +10,7 @@ Player-facing highlights, newest first. The browser build's **What's new**
 panel is built from this list (`web/whats_new.py`), so each entry is one
 line: `- **YYYY-MM-DD — Title:** what changed, in plain words.`
 
+- **2026-12-23 — Easier to see on phones:** in the 2D view, two fingers now magnify the page; the controls fit the smallest phones; and the small grey labels are lighter.
 - **2026-12-22 — Damaged rooms are kept:** if a saved room cannot be read, its file is now set aside instead of being replaced by a new room, so what you built there can still be recovered.
 - **2026-12-22 — Personal bests:** your browser now remembers your most days and most rooms explored in one world, with no sign-in. A new best is announced as you play, and both are listed at the top of this panel.
 - **2026-11-11 — Crafting in a full inventory:** a craft that frees a slot by using up its ingredients now goes ahead instead of saying "Inventory full".

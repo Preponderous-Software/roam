@@ -47,6 +47,12 @@ jobs:
             sleep 1
           done
 
+      - name: Run small-screen page test
+        env:
+          ROAM_URL: http://localhost:8080
+          NODE_PATH: /usr/local/lib/node_modules
+        run: node tests/integration/test_small_screen_page.js
+
       - name: Run save-persistence integration test
         env:
           ROAM_URL: http://localhost:8080
